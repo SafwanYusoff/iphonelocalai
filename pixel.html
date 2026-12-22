@@ -27,6 +27,9 @@ body{height:100dvh;overflow:hidden;-webkit-user-select:none;user-select:none;-we
 body.busy #status{visibility:hidden}
 #model,#load{position:fixed;left:16px;right:16px;width:auto;bottom:calc(env(safe-area-inset-bottom) + 16px)}
 body.menu #model,body:has(#load:not([hidden])) #model{display:block!important;bottom:calc(env(safe-area-inset-bottom) + 150px)}
+#voice{display:none;position:fixed;left:16px;right:16px;width:auto;bottom:calc(env(safe-area-inset-bottom) + 90px)}
+body.menu #voice{display:block}
+body.menu #status{visibility:hidden}
 </style>
 </head>
 <body>
@@ -38,6 +41,7 @@ body.menu #model,body:has(#load:not([hidden])) #model{display:block!important;bo
 <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Better (Qwen 2.5 0.5B)</option>
 <option value="Llama-3.2-1B-Instruct-q4f16_1-MLC">Heaviest, may crash (Llama 3.2 1B)</option>
 </select>
+<select id="voice" aria-label="Voice"></select>
 <button id="load" hidden>Load model</button>
 <canvas id="orb" role="button" aria-label="Start or stop conversation"></canvas>
 <div id="log" aria-live="polite"></div>
@@ -150,6 +154,16 @@ orb.onpointerdown=()=>{held=false;hold=setTimeout(()=>{held=true;document.body.c
 orb.onpointerup=orb.onpointercancel=orb.onpointerleave=()=>clearTimeout(hold);
 orb.onclick=()=>{if(!held&&!$('talk').disabled){$('talk').onclick();if(on) startEyes();else stopEyes();}};
 
+// Voice menu: only what this iPhone offers. Picking one plays a sample.
+function fillVoices(){
+  const list=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('en'));
+  $('voice').replaceChildren(new Option('iPhone default voice',''),...list.map(v=>new Option(v.name+' ('+v.lang+')',v.voiceURI)));
+  $('voice').value=recall('voice')||'';
+  if($('voice').selectedIndex<0) $('voice').value='';
+}
+fillVoices();speechSynthesis.onvoiceschanged=fillVoices;
+$('voice').onchange=()=>{remember('voice',$('voice').value);speechSynthesis.cancel();speak('Hello, nice to meet you.');};
+
 function bubble(text,me){
   const d=document.createElement('div');d.className='m'+(me?' me':'');d.textContent=text;
   $('log').append(d);d.scrollIntoView();return d;
@@ -200,8 +214,8 @@ function speak(text){
   return new Promise(done=>{
     const u=new SpeechSynthesisUtterance(text);// Natural, soft English female voice
     u.lang='en-US';
-    const voice=speechSynthesis.getVoices().find(v=>v.lang.startsWith('en')&&/^(Samantha|Karen|Moira)/.test(v.name));
-    if(voice) u.voice=voice;
+    const voice=speechSynthesis.getVoices().find(v=>v.voiceURI===$('voice').value);
+    if(voice){u.voice=voice;u.lang=voice.lang;} // otherwise the iPhone default
     u.pitch=1.05;u.rate=0.92;u.volume=0.85;
     u.onboundary=()=>energy=1; // one pulse per spoken word
     const t=setTimeout(done,3000+text.length*100);
