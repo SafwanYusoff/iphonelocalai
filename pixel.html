@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Pixel Buddy</title>
+<style>
+:root{--bg:#06101f;--ink:#c9f4ff;--line:#2bc4e8;--card:#0d2038;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:linear-gradient(#2bc4e80d 1px,transparent 1px) 0 0/100% 28px,var(--bg);color:var(--ink);font:17px/1.45 "Avenir Next",system-ui,sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
+h1{font-size:22px;font-weight:500;margin:14px 0 4px;text-shadow:0 0 10px var(--line)}
+a{color:var(--line)!important}
+#status{font-size:14px;color:var(--line);margin:4px 0 8px}
+#orb{width:100%;height:190px;flex:none}
+#log{flex:1;overflow:auto;min-height:0}
+.m{padding:8px 12px;margin:8px 0;max-width:85%;width:fit-content;background:var(--card);border-left:3px solid var(--line);white-space:pre-wrap}
+.me{margin-left:auto;border-left:0;border-right:3px solid var(--line)}
+select,button{font:inherit;width:100%;padding:12px;margin:4px 0;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:4px}
+#talk{padding:20px;margin-bottom:12px;box-shadow:0 0 14px #2bc4e880,inset 0 0 14px #2bc4e850;font-weight:600}
+button:disabled{opacity:.4}
+h1,a,#log,#talk,#model{display:none!important}
+body{height:100dvh;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#orb{flex:1;height:auto;min-height:0;width:100%;touch-action:manipulation}
+#status{position:fixed;left:24px;right:24px;bottom:calc(env(safe-area-inset-bottom) + 90px);text-align:center;pointer-events:none}
+body.busy #status{visibility:hidden}
+#model,#load{position:fixed;left:16px;right:16px;width:auto;bottom:calc(env(safe-area-inset-bottom) + 16px)}
+body.menu #model,body:has(#load:not([hidden])) #model{display:block!important;bottom:calc(env(safe-area-inset-bottom) + 150px)}
+</style>
+</head>
+<body>
+<h1>Pocket Voice</h1>
+<a href="https://github.com/SafwanYusoff/" target="_blank" rel="noopener" style="color:inherit;font-size:14px">My GitHub</a>
+<p id="status">Loading the model…</p>
+<select id="model" aria-label="Model">
+<option value="SmolLM2-360M-Instruct-q4f16_1-MLC">Small and safe (SmolLM2 360M)</option>
+<option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Better (Qwen 2.5 0.5B)</option>
+<option value="Llama-3.2-1B-Instruct-q4f16_1-MLC">Heaviest, may crash (Llama 3.2 1B)</option>
+</select>
+<button id="load" hidden>Load model</button>
+<canvas id="orb" role="button" aria-label="Start or stop conversation"></canvas>
+<div id="log" aria-live="polite"></div>
+<button id="talk" disabled>Start conversation</button>
+<script type="module">
+const $=id=>document.getElementById(id);
+let mode=0,energy=0,gaze=[0,0],seen=false,eye=[0,0];
+// 8-bit face on a 32x32 grid
+const orb=$('orb'),g=orb.getContext('2d');
+function draw(ms){
+  const w=orb.clientWidth,h=orb.clientHeight,d=devicePixelRatio||1,p=Math.floor(Math.min(w,h)/32);
+  if(orb.width!==Math.round(w*d)){orb.width=Math.round(w*d);orb.height=Math.round(h*d);}
+  g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);
+  const ox=Math.round((w-32*p)/2),oy=Math.round((h-32*p)/2);
+  const px=(x,y,W,H,c)=>{g.fillStyle=c;g.fillRect(ox+x*p,oy+y*p,W*p,H*p);};
+  const idle=[Math.sin(ms/1700)*.6,Math.sin(ms/2900)*.3];
+  const aim=mode===2?[.5,-1]:seen?gaze:idle;
+  eye=eye.map((v,i)=>v+(aim[i]-v)*.2);
+  const blink=ms%3800<140,ex=Math.round(eye[0]*2),ey=Math.round(eye[1]*2);
+  for(const x of [4,19]){
+    if(blink){px(x,11,9,1,'#7df9ff');continue;}
+    px(x+1,7,7,10,'#fff');px(x,8,9,8,'#fff');
+    px(x+2+ex,10+ey,5,5,'#1b1140');px(x+3+ex,11+ey,2,2,'#fff');
+  }
+  px(2,19,4,2,'#ff7eb6');px(26,19,4,2,'#ff7eb6');
+  energy*=.85;
+  const open=mode===3?1+Math.round(Math.abs(Math.sin(ms/90))*3+energy):0;
+  if(open) px(13,21,6,open,'#ff5c8a');
+  else if(mode===1) px(14,21,4,3,'#ff5c8a');
+  else{px(12,21,1,1,'#ff5c8a');px(13,22,6,1,'#ff5c8a');px(19,21,1,1,'#ff5c8a');}
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+// Eye contact: finds your face on the phone and moves the pupils toward it
+let cam,finder,timer;
+async function startEyes(){
+  if(cam) return;
+  try{
+    cam=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:320,height:240}});
+    const video=document.createElement('video');video.muted=video.playsInline=true;video.srcObject=cam;await video.play();
+    if(!finder){
+      const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+      const v=await import(base+'/+esm');
+      finder=await v.FaceDetector.createFromOptions(await v.FilesetResolver.forVisionTasks(base+'/wasm'),{
+        baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite'},
+        runningMode:'VIDEO'});
+    }
+    timer=setInterval(()=>{
+      if(!on) return stopEyes();
+      const b=finder.detectForVideo(video,performance.now()).detections[0]?.boundingBox;
+      seen=!!b;
+      // the front camera image is mirrored compared with what you see
+      if(b) gaze=[-((b.originX+b.width/2)/video.videoWidth-.5)*2.5,((b.originY+b.height/2)/video.videoHeight-.5)*2.5].map(n=>Math.max(-1,Math.min(1,n)));
+    },150);
+  }catch(e){say('Camera failed: '+e.message);stopEyes();}
+}
+function stopEyes(){clearInterval(timer);cam?.getTracks().forEach(t=>t.stop());cam=null;seen=false;}
+
+const say=t=>{$('status').textContent=t;mode=/^(Listening|Hearing)/.test(t)?1:/^Writing/.test(t)?2:/^Speaking/.test(t)?3:0;document.body.classList.toggle('busy',mode>0);};
+let llm,rec,history=[{role:'system',content:'You are a cute, cheerful little pixel buddy. Use simple, sweet words. Answer in one to three short sentences.'}];
+speechSynthesis.getVoices(); // asks iOS to prepare the voice list
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+
+$('load').onclick=async()=>{
+  if(location.protocol!=='https:') return say('Open the https link from GitHub Pages, not the downloaded file.');
+  if(!navigator.gpu) return say('No WebGPU here. Update to iOS 26 or later and open the link in Safari.');
+  $('load').hidden=true;
+  remember('loading-small','1');
+  let step='starting';
+  try{
+    const gpu=await navigator.gpu.requestAdapter();
+    if(!gpu) throw new Error('the graphics chip is not available');
+    await navigator.storage?.persist?.();
+    step='getting libraries';say('Getting the app libraries…');
+    const web=await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm');
+    step='downloading the chat model';
+    let id=$('model').value;
+    if(!gpu.features.has('shader-f16')) id=id.replace('q4f16','q4f32');
+    llm??=await web.CreateMLCEngine(id,{
+      appConfig:{...web.prebuiltAppConfig,useIndexedDBCache:true},
+      initProgressCallback:p=>say(p.text)
+    },{context_window_size:512});
+    remember('loading-small','');
+    say('Ready. Tap the sphere to start.');
+    $('talk').disabled=false;
+  }catch(e){
+    say('Failed while '+step+': '+(e.message||e)+'. ');
+    remember('loading-small','');choose();
+  }
+};
+
+function remember(k,v){try{localStorage.setItem(k,v)}catch{}}
+function recall(k){try{return localStorage.getItem(k)}catch{return ''}}
+function choose(){$('load').hidden=false;}
+const start=$('load').onclick;
+$('model').value=recall('model')||$('model').options[0].value;
+if(!$('model').value) $('model').selectedIndex=0;
+// Reloading frees the old model's memory before the new one loads
+$('model').onchange=()=>{remember('model',$('model').value);remember('loading-small','');remember('step','');location.reload();};
+
+const crashed=recall('step');
+// Auto-load, unless the last load never finished (usually a memory crash)
+if(recall('loading-small')){say('The last load did not finish. Your iPhone may not have enough memory for this model.');choose();}
+else start().then(()=>{if(crashed){say('Last time it crashed while '+crashed+'.');remember('step','');}});
+
+// Tap the sphere to start or stop. Press and hold to change the model.
+let hold,held=false;
+orb.onpointerdown=()=>{held=false;hold=setTimeout(()=>{held=true;document.body.classList.toggle('menu');},700);};
+orb.onpointerup=orb.onpointercancel=orb.onpointerleave=()=>clearTimeout(hold);
+orb.onclick=()=>{if(!held&&!$('talk').disabled){$('talk').onclick();if(on) startEyes();else stopEyes();}};
+
+function bubble(text,me){
+  const d=document.createElement('div');d.className='m'+(me?' me':'');d.textContent=text;
+  $('log').append(d);d.scrollIntoView();return d;
+}
+
+let on=false,lock;
+const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+$('talk').onclick=()=>{
+  if(on) return stop('Stopped.');
+  if(!Recognition) return say('Speech recognition is not available. Open this in Safari.');
+  speechSynthesis.cancel();
+  speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); // unlocks audio on iOS
+  navigator.wakeLock?.request('screen').then(l=>lock=l,()=>{});
+  on=true;$('talk').textContent='Stop conversation';listen();
+};
+
+function stop(msg){
+  on=false;rec?.abort();lock?.release();speechSynthesis.cancel();
+  $('talk').textContent='Start conversation';say(msg);
+}
+
+// Collects words until you pause for 1.5 seconds
+function listen(){
+  if(!on) return;
+  say('Listening…');
+  let text='',timer;
+  rec=new Recognition();
+  rec.lang='en-US';rec.interimResults=true;rec.continuous=true;
+  rec.onresult=e=>{
+    text=[...e.results].map(r=>r[0].transcript).join(' ').trim();
+    say('Hearing you: '+text);energy=1;
+    clearTimeout(timer);timer=setTimeout(()=>rec.stop(),1500);
+  };
+  rec.onerror=e=>{
+    if(!['no-speech','aborted'].includes(e.error)) stop('Speech recognition failed: '+e.error+'. Check that Siri and Dictation are on.');
+  };
+  rec.onend=async()=>{
+    clearTimeout(timer);
+    if(!on) return;
+    if(text) await answer(text);
+    setTimeout(listen,300);
+  };
+  try{rec.start();}catch(e){stop('Microphone failed: '+e.message);}
+}
+
+// Resolves when the reply has been spoken, so it does not hear itself
+function speak(text){
+  return new Promise(done=>{
+    const u=new SpeechSynthesisUtterance(text);u.lang='en-US';
+    const voice=speechSynthesis.getVoices().find(v=>v.name.startsWith('Samantha'));
+    if(voice) u.voice=voice;
+    u.pitch=1.6;u.rate=1.08; // higher pitch sounds cuter
+    u.onboundary=()=>energy=1; // one pulse per spoken word
+    const t=setTimeout(done,3000+text.length*100);
+    u.onend=u.onerror=()=>{clearTimeout(t);setTimeout(done,400);};
+    speechSynthesis.speak(u);
+  });
+}
+
+async function answer(text){
+  try{
+    remember('step','writing the reply');say('Writing the reply…');
+    bubble(text,true);history.push({role:'user',content:text});
+    const out=bubble('…');let reply='';
+    const res=await llm.chat.completions.create({messages:[history[0],...history.slice(1).slice(-1)],stream:true,max_tokens:80});
+    for await(const c of res){reply+=c.choices[0]?.delta?.content||'';out.textContent=reply;out.scrollIntoView();}
+    history.push({role:'assistant',content:reply});
+    remember('step','');
+    if(on){say('Speaking…');await speak(reply);}
+  }catch(e){say('Something went wrong: '+e.message);}
+}
+</script>
+</body>
+</html>
