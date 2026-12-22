@@ -31,7 +31,7 @@ button:disabled{opacity:.4}
 <script type="module">
 const $=id=>document.getElementById(id);
 const say=t=>$('status').textContent=t;
-let llm,stt,rec,history=[{role:'system',content:'You are a friendly voice assistant. Answer in one to three short sentences.'}];
+let llm,rec,history=[{role:'system',content:'You are a friendly voice assistant. Answer in one to three short sentences.'}];
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 
 $('load').onclick=async()=>{
@@ -53,11 +53,8 @@ $('load').onclick=async()=>{
       appConfig:{...web.prebuiltAppConfig,useIndexedDBCache:true},
       initProgressCallback:p=>say(p.text)
     },{context_window_size:512});
-    step='downloading the speech model';say('Getting the speech model…');
-    const {pipeline}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2');
-    stt??=await pipeline('automatic-speech-recognition','Xenova/whisper-tiny.en',{dtype:'q8',device:'wasm'});
     remember('loading-small','');
-    say('Ready. Everything now runs on your phone.');
+    say('Ready. Tap Start conversation.');
     $('talk').disabled=false;
   }catch(e){
     say('Failed while '+step+': '+(e.message||e)+'. ');
@@ -80,53 +77,44 @@ function bubble(text,me){
   $('log').append(d);d.scrollIntoView();return d;
 }
 
-let on=false,stream,ctx,meter,lock;
-$('talk').onclick=async()=>{
+let on=false,lock;
+const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+$('talk').onclick=()=>{
   if(on) return stop('Stopped.');
+  if(!Recognition) return say('Speech recognition is not available. Open this in Safari.');
   speechSynthesis.cancel();
   speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); // unlocks audio on iOS
-  ctx=new AudioContext();ctx.resume();
-  try{
-    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
-    meter=ctx.createAnalyser();ctx.createMediaStreamSource(stream).connect(meter);
-    navigator.wakeLock?.request('screen').then(l=>lock=l,()=>{});
-    on=true;$('talk').textContent='Stop conversation';listen();
-  }catch(e){stop('Microphone failed: '+e.message);}
+  navigator.wakeLock?.request('screen').then(l=>lock=l,()=>{});
+  on=true;$('talk').textContent='Stop conversation';listen();
 };
 
 function stop(msg){
-  on=false;
-  if(rec?.state==='recording') rec.stop();
-  stream?.getTracks().forEach(t=>t.stop());ctx?.close().catch(()=>{});lock?.release();
-  speechSynthesis.cancel();
+  on=false;rec?.abort();lock?.release();speechSynthesis.cancel();
   $('talk').textContent='Start conversation';say(msg);
 }
 
-// Records until you pause for 1.2 seconds
+// Collects words until you pause for 1.5 seconds
 function listen(){
   if(!on) return;
   say('Listening…');
-  const chunks=[],buf=new Float32Array(meter.fftSize);
-  let heard=false,loud=0,last=Date.now(),timer;
-  const began=last;
-  rec=new MediaRecorder(stream);
-  rec.ondataavailable=e=>chunks.push(e.data);
-  rec.onstop=async()=>{
-    clearInterval(timer);
-    if(!on) return;
-    if(heard) await answer(new Blob(chunks,{type:rec.mimeType}));
-    listen();
+  let text='',timer;
+  rec=new Recognition();
+  rec.lang='en-US';rec.interimResults=true;rec.continuous=true;
+  rec.onresult=e=>{
+    text=[...e.results].map(r=>r[0].transcript).join(' ').trim();
+    say('Hearing you: '+text);
+    clearTimeout(timer);timer=setTimeout(()=>rec.stop(),1500);
   };
-  rec.start();
-  timer=setInterval(()=>{
-    meter.getFloatTimeDomainData(buf);
-    const level=Math.sqrt(buf.reduce((n,v)=>n+v*v,0)/buf.length);
-    const now=Date.now();
-    loud=level>0.012?loud+1:0; // raise 0.012 in noisy rooms
-    if(loud>=3&&!heard){heard=true;say('Hearing you…');}
-    if(heard&&level>0.008) last=now;
-    if((heard&&now-last>1200)||(!heard&&now-began>8000)||now-began>25000){clearInterval(timer);rec.stop();}
-  },80);
+  rec.onerror=e=>{
+    if(!['no-speech','aborted'].includes(e.error)) stop('Speech recognition failed: '+e.error+'. Check that Siri and Dictation are on.');
+  };
+  rec.onend=async()=>{
+    clearTimeout(timer);
+    if(!on) return;
+    if(text) await answer(text);
+    setTimeout(listen,300);
+  };
+  try{rec.start();}catch(e){stop('Microphone failed: '+e.message);}
 }
 
 // Resolves when the reply has been spoken, so it does not hear itself
@@ -139,15 +127,8 @@ function speak(text){
   });
 }
 
-async function answer(blob){
-  say('Thinking…');
+async function answer(text){
   try{
-    remember('step','turning speech into text');say('Turning speech into text…');
-    const dc=new AudioContext({sampleRate:16000});
-    const audio=(await dc.decodeAudioData(await blob.arrayBuffer())).getChannelData(0);
-    dc.close();
-    const text=(await stt(audio)).text.trim();
-    if(!text||/^[\[(].*[\])]$/.test(text)){remember('step','');return;} // skip noise
     remember('step','writing the reply');say('Writing the reply…');
     bubble(text,true);history.push({role:'user',content:text});
     const out=bubble('…');let reply='';
