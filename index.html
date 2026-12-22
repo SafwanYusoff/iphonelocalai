@@ -20,6 +20,13 @@ a{color:var(--line)!important}
 select,button{font:inherit;width:100%;padding:12px;margin:4px 0;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:4px}
 #talk{padding:20px;margin-bottom:12px;box-shadow:0 0 14px #2bc4e880,inset 0 0 14px #2bc4e850;font-weight:600}
 button:disabled{opacity:.4}
+h1,a,#log,#talk,#model{display:none!important}
+body{height:100dvh;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#orb{flex:1;height:auto;min-height:0;width:100%;touch-action:manipulation}
+#status{position:fixed;left:24px;right:24px;bottom:calc(env(safe-area-inset-bottom) + 90px);text-align:center;pointer-events:none}
+body.busy #status{visibility:hidden}
+#model,#load{position:fixed;left:16px;right:16px;width:auto;bottom:calc(env(safe-area-inset-bottom) + 16px)}
+body.menu #model,body:has(#load:not([hidden])) #model{display:block!important;bottom:calc(env(safe-area-inset-bottom) + 150px)}
 </style>
 </head>
 <body>
@@ -32,7 +39,7 @@ button:disabled{opacity:.4}
 <option value="Llama-3.2-1B-Instruct-q4f16_1-MLC">Heaviest, may crash (Llama 3.2 1B)</option>
 </select>
 <button id="load" hidden>Load model</button>
-<canvas id="orb" aria-hidden="true"></canvas>
+<canvas id="orb" role="button" aria-label="Start or stop conversation"></canvas>
 <div id="log" aria-live="polite"></div>
 <button id="talk" disabled>Start conversation</button>
 <script type="module">
@@ -51,12 +58,12 @@ function draw(ms){
   for(const [x,y,z] of pts){
     const k=1+amp*Math.sin(y*7+t*8),X=x*Math.cos(turn)-z*Math.sin(turn),Z=x*Math.sin(turn)+z*Math.cos(turn);
     g.fillStyle=`rgba(${mode===2?'255,200,90':'80,215,255'},${.3+(Z+1)*.35})`;
-    g.beginPath();g.arc(w/2+X*k*h*.36,h/2+y*k*h*.36,1+(Z+1)*.8,0,7);g.fill();
+    g.beginPath();g.arc(w/2+X*k*Math.min(w,h)*.36,h/2+y*k*Math.min(w,h)*.36,1.2+(Z+1)*1.1,0,7);g.fill();
   }
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
-const say=t=>{$('status').textContent=t;mode=/^(Listening|Hearing)/.test(t)?1:/^Writing/.test(t)?2:/^Speaking/.test(t)?3:0;};
+const say=t=>{$('status').textContent=t;mode=/^(Listening|Hearing)/.test(t)?1:/^Writing/.test(t)?2:/^Speaking/.test(t)?3:0;document.body.classList.toggle('busy',mode>0);};
 let llm,rec,history=[{role:'system',content:'You are a calm, polite British butler-style assistant. Call the user sir. Answer in one to three short sentences.'}];
 speechSynthesis.getVoices(); // asks iOS to prepare the voice list
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
@@ -81,7 +88,7 @@ $('load').onclick=async()=>{
       initProgressCallback:p=>say(p.text)
     },{context_window_size:512});
     remember('loading-small','');
-    say('Ready. Tap Start conversation.');
+    say('Ready. Tap the sphere to start.');
     $('talk').disabled=false;
   }catch(e){
     say('Failed while '+step+': '+(e.message||e)+'. ');
@@ -102,6 +109,12 @@ const crashed=recall('step');
 // Auto-load, unless the last load never finished (usually a memory crash)
 if(recall('loading-small')){say('The last load did not finish. Your iPhone may not have enough memory for this model.');choose();}
 else start().then(()=>{if(crashed){say('Last time it crashed while '+crashed+'.');remember('step','');}});
+
+// Tap the sphere to start or stop. Press and hold to change the model.
+let hold,held=false;
+orb.onpointerdown=()=>{held=false;hold=setTimeout(()=>{held=true;document.body.classList.toggle('menu');},700);};
+orb.onpointerup=orb.onpointercancel=orb.onpointerleave=()=>clearTimeout(hold);
+orb.onclick=()=>{if(!held&&!$('talk').disabled) $('talk').onclick();};
 
 function bubble(text,me){
   const d=document.createElement('div');d.className='m'+(me?' me':'');d.textContent=text;
