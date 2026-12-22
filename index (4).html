@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Pocket Voice</title>
+<style>
+:root{--bg:#eef3f1;--ink:#12302b;--card:#fff;--hot:#e8425a;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0f201d;--ink:#e4f1ed;--card:#1a302c}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:17px/1.45 ui-rounded,system-ui,sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
+h1{font-size:22px;margin:14px 0 4px}
+#status{font-size:14px;opacity:.75;margin:0 0 8px}
+#log{flex:1;overflow:auto}
+.m{padding:10px 14px;border-radius:18px;margin:8px 0;max-width:85%;width:fit-content;background:var(--card);white-space:pre-wrap}
+.me{margin-left:auto;background:var(--ink);color:var(--bg)}
+select,button{font:inherit;border:0;border-radius:14px;padding:12px;background:var(--card);color:var(--ink);width:100%;margin:4px 0}
+#talk{background:var(--hot);color:#fff;font-weight:700;padding:22px;border-radius:40px;margin-bottom:12px}
+button:disabled{opacity:.4}
+</style>
+</head>
+<body>
+<h1>Pocket Voice</h1>
+<a href="https://github.com/SafwanYusoff/" target="_blank" rel="noopener" style="color:inherit;font-size:14px">My GitHub</a>
+<p id="status">Loading a small model…</p>
+<button id="load" hidden>Load model</button>
+<div id="log" aria-live="polite"></div>
+<button id="talk" disabled>Start conversation</button>
+<script type="module">
+const $=id=>document.getElementById(id);
+const say=t=>$('status').textContent=t;
+let llm,stt,rec,history=[{role:'system',content:'You are a friendly voice assistant. Answer in one to three short sentences.'}];
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+
+$('load').onclick=async()=>{
+  if(location.protocol!=='https:') return say('Open the https link from GitHub Pages, not the downloaded file.');
+  if(!navigator.gpu) return say('No WebGPU here. Update to iOS 26 or later and open the link in Safari.');
+  $('load').hidden=true;
+  remember('loading-small','1');
+  let step='starting';
+  try{
+    const gpu=await navigator.gpu.requestAdapter();
+    if(!gpu) throw new Error('the graphics chip is not available');
+    await navigator.storage?.persist?.();
+    step='getting libraries';say('Getting the app libraries…');
+    const web=await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm');
+    step='downloading the chat model';
+    let id='SmolLM2-360M-Instruct-q4f16_1-MLC';
+    if(!gpu.features.has('shader-f16')) id=id.replace('q4f16','q4f32');
+    llm??=await web.CreateMLCEngine(id,{
+      appConfig:{...web.prebuiltAppConfig,useIndexedDBCache:true},
+      initProgressCallback:p=>say(p.text)
+    },{context_window_size:512});
+    step='downloading the speech model';say('Getting the speech model…');
+    const {pipeline}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2');
+    stt??=await pipeline('automatic-speech-recognition','Xenova/whisper-tiny.en',{dtype:'q8',device:'wasm'});
+    remember('loading-small','');
+    say('Ready. Everything now runs on your phone.');
+    $('talk').disabled=false;
+  }catch(e){
+    say('Failed while '+step+': '+(e.message||e)+'. ');
+    remember('loading-small','');choose();
+  }
+};
+
+function remember(k,v){try{localStorage.setItem(k,v)}catch{}}
+function recall(k){try{return localStorage.getItem(k)}catch{return ''}}
+function choose(){$('load').hidden=false;}
+const start=$('load').onclick;
+
+const crashed=recall('step');
+// Auto-load, unless the last load never finished (usually a memory crash)
+if(recall('loading-small')){say('The last load did not finish. Your iPhone may not have enough memory for this model.');choose();}
+else start().then(()=>{if(crashed){say('Last time it crashed while '+crashed+'.');remember('step','');}});
+
+function bubble(text,me){
+  const d=document.createElement('div');d.className='m'+(me?' me':'');d.textContent=text;
+  $('log').append(d);d.scrollIntoView();return d;
+}
+
+let on=false,stream,ctx,meter,lock;
+$('talk').onclick=async()=>{
+  if(on) return stop('Stopped.');
+  speechSynthesis.cancel();
+  speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); // unlocks audio on iOS
+  ctx=new AudioContext();ctx.resume();
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+    meter=ctx.createAnalyser();ctx.createMediaStreamSource(stream).connect(meter);
+    navigator.wakeLock?.request('screen').then(l=>lock=l,()=>{});
+    on=true;$('talk').textContent='Stop conversation';listen();
+  }catch(e){stop('Microphone failed: '+e.message);}
+};
+
+function stop(msg){
+  on=false;
+  if(rec?.state==='recording') rec.stop();
+  stream?.getTracks().forEach(t=>t.stop());ctx?.close().catch(()=>{});lock?.release();
+  speechSynthesis.cancel();
+  $('talk').textContent='Start conversation';say(msg);
+}
+
+// Records until you pause for 1.2 seconds
+function listen(){
+  if(!on) return;
+  say('Listening…');
+  const chunks=[],buf=new Float32Array(meter.fftSize);
+  let heard=false,loud=0,last=Date.now(),timer;
+  const began=last;
+  rec=new MediaRecorder(stream);
+  rec.ondataavailable=e=>chunks.push(e.data);
+  rec.onstop=async()=>{
+    clearInterval(timer);
+    if(!on) return;
+    if(heard) await answer(new Blob(chunks,{type:rec.mimeType}));
+    listen();
+  };
+  rec.start();
+  timer=setInterval(()=>{
+    meter.getFloatTimeDomainData(buf);
+    const level=Math.sqrt(buf.reduce((n,v)=>n+v*v,0)/buf.length);
+    const now=Date.now();
+    loud=level>0.012?loud+1:0; // raise 0.012 in noisy rooms
+    if(loud>=3&&!heard){heard=true;say('Hearing you…');}
+    if(heard&&level>0.008) last=now;
+    if((heard&&now-last>1200)||(!heard&&now-began>8000)||now-began>25000){clearInterval(timer);rec.stop();}
+  },80);
+}
+
+// Resolves when the reply has been spoken, so it does not hear itself
+function speak(text){
+  return new Promise(done=>{
+    const u=new SpeechSynthesisUtterance(text);u.lang='en-US';
+    const t=setTimeout(done,3000+text.length*100);
+    u.onend=u.onerror=()=>{clearTimeout(t);setTimeout(done,400);};
+    speechSynthesis.speak(u);
+  });
+}
+
+async function answer(blob){
+  say('Thinking…');
+  try{
+    remember('step','turning speech into text');say('Turning speech into text…');
+    const dc=new AudioContext({sampleRate:16000});
+    const audio=(await dc.decodeAudioData(await blob.arrayBuffer())).getChannelData(0);
+    dc.close();
+    const text=(await stt(audio)).text.trim();
+    if(!text||/^[\[(].*[\])]$/.test(text)){remember('step','');return;} // skip noise
+    remember('step','writing the reply');say('Writing the reply…');
+    bubble(text,true);history.push({role:'user',content:text});
+    const out=bubble('…');let reply='';
+    const res=await llm.chat.completions.create({messages:[history[0],...history.slice(1).slice(-1)],stream:true,max_tokens:80});
+    for await(const c of res){reply+=c.choices[0]?.delta?.content||'';out.textContent=reply;out.scrollIntoView();}
+    history.push({role:'assistant',content:reply});
+    remember('step','');
+    if(on){say('Speaking…');await speak(reply);}
+  }catch(e){say('Something went wrong: '+e.message);}
+}
+</script>
+</body>
+</html>
