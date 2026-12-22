@@ -98,7 +98,7 @@ async function startEyes(){
 function stopEyes(){clearInterval(timer);cam?.getTracks().forEach(t=>t.stop());cam=null;seen=false;}
 
 const say=t=>{$('status').textContent=t;mode=/^(Listening|Hearing)/.test(t)?1:/^Writing/.test(t)?2:/^Speaking/.test(t)?3:0;document.body.classList.toggle('busy',mode>0);};
-let llm,rec,history=[{role:'system',content:'You are a cute, cheerful little pixel buddy. Use simple, sweet words. Speak English. Sometimes start a reply with Hai or Yay. Answer in one to three short sentences.'}];
+let llm,rec,history=[{role:'system',content:'You are a cute, cheerful little pixel buddy. Use simple, sweet words. Speak English. Answer in one to three short sentences.'}];
 speechSynthesis.getVoices(); // asks iOS to prepare the voice list
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 
@@ -198,11 +198,11 @@ function listen(){
 // Resolves when the reply has been spoken, so it does not hear itself
 function speak(text){
   return new Promise(done=>{
-    const u=new SpeechSynthesisUtterance(text);// Clear English female voice, pitched up for an anime-style sound
+    const u=new SpeechSynthesisUtterance(text);// Natural, soft English female voice
     u.lang='en-US';
     const voice=speechSynthesis.getVoices().find(v=>v.lang.startsWith('en')&&/^(Samantha|Karen|Moira)/.test(v.name));
     if(voice) u.voice=voice;
-    u.pitch=1.7;u.rate=1;
+    u.pitch=1.05;u.rate=0.92;u.volume=0.85;
     u.onboundary=()=>energy=1; // one pulse per spoken word
     const t=setTimeout(done,3000+text.length*100);
     u.onend=u.onerror=()=>{clearTimeout(t);setTimeout(done,400);};
