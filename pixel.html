@@ -61,17 +61,24 @@ function draw(ms){
   const aim=mode===2?[.5,-1]:seen?gaze:idle;
   eye=eye.map((v,i)=>v+(aim[i]-v)*.2);
   const blink=ms%3800<140,ex=Math.round(eye[0]*2),ey=Math.round(eye[1]*2);
-  for(const x of [4,19]){
-    if(blink){px(x,11,9,1,'#7df9ff');continue;}
-    px(x+1,7,7,10,'#fff');px(x,8,9,8,'#fff');
-    px(x+2+ex,10+ey,5,5,'#1b1140');px(x+3+ex,11+ey,2,2,'#fff');
+  // one-colour ghost that gently bobs
+  const c='#fff',bob=Math.round(Math.sin(ms/500));
+  const dot=(x,y,W,H)=>px(x,y+bob,W,H,c);
+  // round head and sides
+  dot(12,3,8,1);dot(9,4,3,1);dot(20,4,3,1);dot(7,5,2,1);dot(23,5,2,1);
+  dot(6,6,1,2);dot(25,6,1,2);dot(5,8,1,19);dot(26,8,1,19);
+  // wavy bottom edge that ripples
+  for(let x=5;x<27;x++) dot(x,26+[0,1,2,1][(x+Math.floor(ms/250))%4],1,1);
+  // eyes follow you
+  for(const x of [10,18]){
+    if(blink) dot(x,13,4,1);
+    else dot(x+ex,11+ey,4,5);
   }
-  px(2,19,4,2,'#ff7eb6');px(26,19,4,2,'#ff7eb6');
+  // mouth
   energy*=.85;
-  const open=mode===3?1+Math.round(Math.abs(Math.sin(ms/90))*3+energy):0;
-  if(open) px(13,21,6,open,'#ff5c8a');
-  else if(mode===1) px(14,21,4,3,'#ff5c8a');
-  else{px(12,21,1,1,'#ff5c8a');px(13,22,6,1,'#ff5c8a');px(19,21,1,1,'#ff5c8a');}
+  if(mode===3) dot(14,19,4,1+Math.round(Math.abs(Math.sin(ms/90))*3+energy));
+  else if(mode===1) dot(15,19,2,2);
+  else{dot(13,19,1,1);dot(14,20,4,1);dot(18,19,1,1);}
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
