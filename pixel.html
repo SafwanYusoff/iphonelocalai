@@ -198,10 +198,12 @@ function listen(){
 // Resolves when the reply has been spoken, so it does not hear itself
 function speak(text){
   return new Promise(done=>{
-    const u=new SpeechSynthesisUtterance(text);u.lang='en-US';
-    const voice=speechSynthesis.getVoices().find(v=>v.name.startsWith('Samantha'));
+    const u=new SpeechSynthesisUtterance(text);// A Japanese female voice reading English gives an anime-style accent
+    const all=speechSynthesis.getVoices();
+    const voice=all.find(v=>/^(Kyoko|O-ren|O-Ren)/.test(v.name))||all.find(v=>v.name.startsWith('Samantha'));
+    u.lang=voice?voice.lang:'ja-JP';
     if(voice) u.voice=voice;
-    u.pitch=1.6;u.rate=1.08; // higher pitch sounds cuter
+    u.pitch=1.55;u.rate=1.05;
     u.onboundary=()=>energy=1; // one pulse per spoken word
     const t=setTimeout(done,3000+text.length*100);
     u.onend=u.onerror=()=>{clearTimeout(t);setTimeout(done,400);};
