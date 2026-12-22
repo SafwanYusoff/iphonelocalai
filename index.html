@@ -23,7 +23,7 @@ button:disabled{opacity:.4}
 </head>
 <body>
 <h1>Pocket Voice</h1>
-<p id="status">Choose a model, then load it on Wi-Fi.</p>
+<p id="status">Choose a model and load it. The first time needs Wi-Fi or mobile data.</p>
 <select id="model" aria-label="Model">
 <option value="SmolLM2-360M-Instruct-q4f16_1-MLC">Small and safe (SmolLM2 360M)</option>
 <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Better (Qwen 2.5 0.5B)</option>
@@ -39,19 +39,32 @@ let llm,stt,rec,history=[{role:'system',content:'You are a friendly voice assist
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 
 $('load').onclick=async()=>{
-  if(!navigator.gpu) return say('This browser has no WebGPU. Update to iOS 26 or later.');
+  if(location.protocol!=='https:') return say('Open the https link from GitHub Pages, not the downloaded file.');
+  if(!navigator.gpu) return say('No WebGPU here. Update to iOS 26 or later and open the link in Safari.');
   $('load').disabled=true;
+  let step='starting';
   try{
-    say('Getting the app libraries…');
-    const [{CreateMLCEngine},{pipeline}]=await Promise.all([
-      import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm'),
-      import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2')
-    ]);
-    stt=await pipeline('automatic-speech-recognition','Xenova/whisper-tiny.en',{dtype:'q8',device:'wasm'});
-    llm=await CreateMLCEngine($('model').value,{initProgressCallback:p=>say(p.text)});
+    const gpu=await navigator.gpu.requestAdapter();
+    if(!gpu) throw new Error('the graphics chip is not available');
+    await navigator.storage?.persist?.();
+    step='getting libraries';say('Getting the app libraries…');
+    const web=await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm');
+    step='downloading the chat model';
+    let id=$('model').value;
+    if(!gpu.features.has('shader-f16')) id=id.replace('q4f16','q4f32');
+    llm??=await web.CreateMLCEngine(id,{
+      appConfig:{...web.prebuiltAppConfig,useIndexedDBCache:true},
+      initProgressCallback:p=>say(p.text)
+    });
+    step='downloading the speech model';say('Getting the speech model…');
+    const {pipeline}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2');
+    stt??=await pipeline('automatic-speech-recognition','Xenova/whisper-tiny.en',{dtype:'q8',device:'wasm'});
     say('Ready. Everything now runs on your phone.');
     $('talk').disabled=false;
-  }catch(e){say('Loading failed: '+e.message+'. Try the smaller model.');$('load').disabled=false;}
+  }catch(e){
+    say('Failed while '+step+': '+(e.message||e)+'. Tap "Load model" to retry.');
+    $('load').disabled=false;
+  }
 };
 
 function bubble(text,me){
