@@ -6,32 +6,59 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Pocket Voice</title>
 <style>
-:root{--bg:#eef3f1;--ink:#12302b;--card:#fff;--hot:#e8425a;color-scheme:light dark}
-@media(prefers-color-scheme:dark){:root{--bg:#0f201d;--ink:#e4f1ed;--card:#1a302c}}
+:root{--bg:#06101f;--ink:#c9f4ff;--line:#2bc4e8;--card:#0d2038;color-scheme:dark}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--ink);font:17px/1.45 ui-rounded,system-ui,sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
-h1{font-size:22px;margin:14px 0 4px}
-#status{font-size:14px;opacity:.75;margin:0 0 8px}
-#log{flex:1;overflow:auto}
-.m{padding:10px 14px;border-radius:18px;margin:8px 0;max-width:85%;width:fit-content;background:var(--card);white-space:pre-wrap}
-.me{margin-left:auto;background:var(--ink);color:var(--bg)}
-select,button{font:inherit;border:0;border-radius:14px;padding:12px;background:var(--card);color:var(--ink);width:100%;margin:4px 0}
-#talk{background:var(--hot);color:#fff;font-weight:700;padding:22px;border-radius:40px;margin-bottom:12px}
+body{background:linear-gradient(#2bc4e80d 1px,transparent 1px) 0 0/100% 28px,var(--bg);color:var(--ink);font:17px/1.45 "Avenir Next",system-ui,sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
+h1{font-size:22px;font-weight:500;margin:14px 0 4px;text-shadow:0 0 10px var(--line)}
+a{color:var(--line)!important}
+#status{font-size:14px;color:var(--line);margin:4px 0 8px}
+#orb{width:100%;height:190px;flex:none}
+#log{flex:1;overflow:auto;min-height:0}
+.m{padding:8px 12px;margin:8px 0;max-width:85%;width:fit-content;background:var(--card);border-left:3px solid var(--line);white-space:pre-wrap}
+.me{margin-left:auto;border-left:0;border-right:3px solid var(--line)}
+select,button{font:inherit;width:100%;padding:12px;margin:4px 0;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:4px}
+#talk{padding:20px;margin-bottom:12px;box-shadow:0 0 14px #2bc4e880,inset 0 0 14px #2bc4e850;font-weight:600}
 button:disabled{opacity:.4}
 </style>
 </head>
 <body>
 <h1>Pocket Voice</h1>
 <a href="https://github.com/SafwanYusoff/" target="_blank" rel="noopener" style="color:inherit;font-size:14px">My GitHub</a>
-<p id="status">Loading a small model…</p>
+<p id="status">Loading the model…</p>
+<select id="model" aria-label="Model">
+<option value="SmolLM2-360M-Instruct-q4f16_1-MLC">Small and safe (SmolLM2 360M)</option>
+<option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Better (Qwen 2.5 0.5B)</option>
+<option value="Llama-3.2-1B-Instruct-q4f16_1-MLC">Heaviest, may crash (Llama 3.2 1B)</option>
+</select>
 <button id="load" hidden>Load model</button>
+<canvas id="orb" aria-hidden="true"></canvas>
 <div id="log" aria-live="polite"></div>
 <button id="talk" disabled>Start conversation</button>
 <script type="module">
 const $=id=>document.getElementById(id);
-const say=t=>$('status').textContent=t;
-let llm,rec,history=[{role:'system',content:'You are a friendly voice assistant. Answer in one to three short sentences.'}];
+let mode=0,energy=0,turn=0;
+// Sphere of points: ripples when you talk, spins while thinking, pulses with the voice
+const orb=$('orb'),g=orb.getContext('2d'),N=260;
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const pts=[...Array(N)].map((_,i)=>{const y=1-2*(i+.5)/N,r=Math.sqrt(1-y*y),a=i*2.39996;return[r*Math.cos(a),y,r*Math.sin(a)];});
+function draw(ms){
+  const t=calm?0:ms/1000,w=orb.clientWidth,h=orb.clientHeight,d=devicePixelRatio||1;
+  if(orb.width!==Math.round(w*d)){orb.width=Math.round(w*d);orb.height=Math.round(h*d);}
+  g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);
+  energy*=.9;turn+=calm?0:[.003,.008,.04,.012][mode];
+  const amp=calm?0:energy*.3+(mode===3?.08*Math.abs(Math.sin(t*9)):mode===1?.03:0);
+  for(const [x,y,z] of pts){
+    const k=1+amp*Math.sin(y*7+t*8),X=x*Math.cos(turn)-z*Math.sin(turn),Z=x*Math.sin(turn)+z*Math.cos(turn);
+    g.fillStyle=`rgba(${mode===2?'255,200,90':'80,215,255'},${.3+(Z+1)*.35})`;
+    g.beginPath();g.arc(w/2+X*k*h*.36,h/2+y*k*h*.36,1+(Z+1)*.8,0,7);g.fill();
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+const say=t=>{$('status').textContent=t;mode=/^(Listening|Hearing)/.test(t)?1:/^Writing/.test(t)?2:/^Speaking/.test(t)?3:0;};
+let llm,rec,history=[{role:'system',content:'You are a calm, polite British butler-style assistant. Call the user sir. Answer in one to three short sentences.'}];
+speechSynthesis.getVoices(); // asks iOS to prepare the voice list
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 
 $('load').onclick=async()=>{
@@ -47,7 +74,7 @@ $('load').onclick=async()=>{
     step='getting libraries';say('Getting the app libraries…');
     const web=await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm');
     step='downloading the chat model';
-    let id='SmolLM2-360M-Instruct-q4f16_1-MLC';
+    let id=$('model').value;
     if(!gpu.features.has('shader-f16')) id=id.replace('q4f16','q4f32');
     llm??=await web.CreateMLCEngine(id,{
       appConfig:{...web.prebuiltAppConfig,useIndexedDBCache:true},
@@ -66,6 +93,10 @@ function remember(k,v){try{localStorage.setItem(k,v)}catch{}}
 function recall(k){try{return localStorage.getItem(k)}catch{return ''}}
 function choose(){$('load').hidden=false;}
 const start=$('load').onclick;
+$('model').value=recall('model')||$('model').options[0].value;
+if(!$('model').value) $('model').selectedIndex=0;
+// Reloading frees the old model's memory before the new one loads
+$('model').onchange=()=>{remember('model',$('model').value);remember('loading-small','');remember('step','');location.reload();};
 
 const crashed=recall('step');
 // Auto-load, unless the last load never finished (usually a memory crash)
@@ -102,7 +133,7 @@ function listen(){
   rec.lang='en-US';rec.interimResults=true;rec.continuous=true;
   rec.onresult=e=>{
     text=[...e.results].map(r=>r[0].transcript).join(' ').trim();
-    say('Hearing you: '+text);
+    say('Hearing you: '+text);energy=1;
     clearTimeout(timer);timer=setTimeout(()=>rec.stop(),1500);
   };
   rec.onerror=e=>{
@@ -120,7 +151,13 @@ function listen(){
 // Resolves when the reply has been spoken, so it does not hear itself
 function speak(text){
   return new Promise(done=>{
-    const u=new SpeechSynthesisUtterance(text);u.lang='en-US';
+    const u=new SpeechSynthesisUtterance(text);u.lang='en-GB';
+    // Prefer a British male voice already on the phone
+    const gb=speechSynthesis.getVoices().filter(v=>v.lang.replace('_','-')==='en-GB');
+    const voice=['Daniel','Arthur','Oliver'].map(n=>gb.find(v=>v.name.startsWith(n))).find(Boolean)||gb[0];
+    if(voice) u.voice=voice;
+    u.pitch=0.9;u.rate=1.05;
+    u.onboundary=()=>energy=1; // one pulse per spoken word
     const t=setTimeout(done,3000+text.length*100);
     u.onend=u.onerror=()=>{clearTimeout(t);setTimeout(done,400);};
     speechSynthesis.speak(u);
